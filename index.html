@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gamepad Mapper</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="claude:search" content="Aplikasi web untuk mendeteksi dan memetakan ulang tombol gamepad wireless Bluetooth memakai Gamepad API. Pengguna bisa melihat input langsung, membuat mapping lewat wizard, dan menyimpan atau mengimpor profil JSON.">
+<style>
+:root{--bg:#f5f5f2;--surface:#ffffff;--text:#1d1d1b;--muted:#6b6b66;--accent:#2563eb;--ok:#16a34a;--border:#dcdcd5;--hl:#fde68a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#15151a;--surface:#1f1f26;--text:#f0f0f0;--muted:#9a9aa5;--accent:#60a5fa;--ok:#4ade80;--border:#33333d;--hl:#854d0e;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#15151a;--surface:#1f1f26;--text:#f0f0f0;--muted:#9a9aa5;--accent:#60a5fa;--ok:#4ade80;--border:#33333d;--hl:#854d0e;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.5}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:8px 0 0}
+h2{font-size:1.05rem;margin:0 0 10px}
+.sub{color:var(--muted);margin:4px 0 16px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.muted{color:var(--muted);font-size:.92rem;margin:6px 0}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+select,input,textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 8px;max-width:100%}
+textarea{width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px}
+.chip{border:1px solid var(--border);border-radius:8px;padding:6px;text-align:center;font-size:.82rem;color:var(--muted);transition:background .05s}
+.chip.on{background:var(--ok);border-color:var(--ok);color:#fff}
+.axis{display:grid;grid-template-columns:70px 1fr 56px;gap:8px;align-items:center;margin:6px 0;font-size:.85rem}
+.bar{position:relative;height:10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;left:50%;width:0;background:var(--accent)}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:.92rem}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--border);vertical-align:middle}
+tr.cur td{background:var(--hl)}
+tr.hit td:first-child{font-weight:700;color:var(--ok)}
+td input{width:100%}
+ul#log{list-style:none;padding:0;margin:0;max-height:200px;overflow:auto;font-size:.9rem}
+ul#log li{padding:4px 0;border-bottom:1px dashed var(--border)}
+.time{color:var(--muted);font-variant-numeric:tabular-nums;margin-right:6px}
+</style>
+</head>
+<body>
+<main>
+  <h1>🎮 Gamepad Mapper</h1>
+  <p class="sub">Hubungkan controller Bluetooth, lalu petakan tombolnya sesuai keinginan.</p>
+
+  <section class="card">
+    <div class="row"><strong>Controller:</strong> <select id="padSel"></select></div>
+    <p id="padInfo" class="muted">Belum ada controller terdeteksi. Pasangkan controller lewat Bluetooth, lalu tekan sembarang tombol agar browser mengenalinya.</p>
+  </section>
+
+  <section class="card">
+    <h2>Input langsung</h2>
+    <div id="btns" class="grid"></div>
+    <div id="axes"></div>
+  </section>
+
+  <section class="card">
+    <h2>Wizard mapping</h2>
+    <p id="wizText" class="muted">Klik "Mulai mapping", lalu tekan tombol yang diminta. Lepas semua tombol sebelum memulai.</p>
+    <div class="row">
+      <button id="startBtn">Mulai mapping</button>
+      <button id="skipBtn" class="ghost" disabled>Lewati</button>
+      <button id="resetBtn" class="ghost">Reset mapping</button>
+    </div>
+    <table>
+      <thead><tr><th>Aksi</th><th>Input fisik</th><th>Output (nama bebas)</th></tr></thead>
+      <tbody id="mapBody"></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Log aksi</h2>
+    <ul id="log"><li class="muted">Belum ada input.</li></ul>
+  </section>
+
+  <section class="card">
+    <h2>Simpan & impor profil</h2>
+    <p class="muted">Profil disimpan otomatis di browser ini per jenis controller. Anda juga bisa menyalin profil dalam format JSON.</p>
+    <textarea id="json" rows="6" placeholder="Tempel JSON profil di sini untuk impor"></textarea>
+    <div class="row">
+      <button id="exportBtn">Ekspor ke kotak teks</button>
+      <button id="importBtn" class="ghost">Impor dari kotak teks</button>
+    </div>
+    <p id="profStatus" class="muted"></p>
+  </section>
+</main>
+
+<script>
+const ACTIONS = [
+  "D-pad Atas","D-pad Bawah","D-pad Kiri","D-pad Kanan",
+  "A / Bawah","B / Kanan","X / Kiri","Y / Atas",
+  "LB / L1","RB / R1","LT / L2","RT / R2",
+  "Select / Back","Start / Menu","Stik kiri (L3)","Stik kanan (R3)"
+];
+const AXIS_THRESHOLD = 0.6;
+
+let profile = { padId: "", map: {}, out: {} };
+let wiz = null;            // { i, base:Set }
+let selIdx = null;         // index gamepad terpilih
+let prevActive = new Set();
+let lastPadKey = "";
+
+const $ = id => document.getElementById(id);
+
+function inputsOf(gp) {
+  const s = new Set();
+  gp.buttons.forEach((b, i) => { if (b.pressed || b.value > 0.5) s.add("b:" + i); });
+  gp.axes.forEach((v, i) => {
+    if (v > AXIS_THRESHOLD) s.add("a:" + i + ":+");
+    else if (v < -AXIS_THRESHOLD) s.add("a:" + i + ":-");
+  });
+  return s;
+}
+
+function labelOf(key) {
+  if (!key) return "—";
+  const p = key.split(":");
+  if (p[0] === "b") return "Tombol " + p[1];
+  return "Axis " + p[1] + " " + p[2];
+}
+
+function now() {
+  return new Date().toLocaleTimeString("id-ID");
+}
+
+function addLog(text) {
+  const ul = $("log");
+  if (ul.firstElementChild && ul.firstElementChild.classList.contains("muted")) ul.innerHTML = "";
+  const li = document.createElement("li");
+  const t = document.createElement("span");
+  t.className = "time";
+  t.textContent = now();
+  li.appendChild(t);
+  li.appendChild(document.createTextNode(text));
+  ul.prepend(li);
+  while (ul.children.length > 60) ul.lastElementChild.remove();
+}
+
+function padKey(gp) {
+  return gp.id.replace(/\s*\(.*?\)\s*$/, "").trim() || "generic";
+}
+
+function saveProfile() {
+  try { localStorage.setItem("gpmap:" + profile.padId, JSON.stringify(profile)); } catch (e) {}
+}
+
+function loadProfile(padId) {
+  try {
+    const raw = localStorage.getItem("gpmap:" + padId);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return { padId, map: {}, out: {} };
+}
+
+function setPadList(pads) {
+  const sel = $("padSel");
+  const current = selIdx;
+  const sig = pads.map(p => p.index + ":" + p.id).join("|");
+  if (sel.dataset.sig === sig) return;
+  sel.dataset.sig = sig;
+  sel.innerHTML = "";
+  pads.forEach(p => {
+    const o = document.createElement("option");
+    o.value = p.index;
+    o.textContent = "#" + p.index + " " + p.id;
+    sel.appendChild(o);
+  });
+  if (pads.length) {
+    const exists = pads.some(p => p.index === current);
+    selIdx = exists ? current : pads[0].index;
+    sel.value = selIdx;
+  }
+}
+
+function buildLiveDom(gp) {
+  const key = gp.index + ":" + gp.buttons.length + ":" + gp.axes.length;
+  if (key === lastPadKey) return;
+  lastPadKey = key;
+  const btns = $("btns");
+  btns.innerHTML = "";
+  gp.buttons.forEach((_, i) => {
+    const c = document.createElement("div");
+    c.className = "chip";
+    c.id = "btn" + i;
+    c.textContent = "B" + i;
+    btns.appendChild(c);
+  });
+  const axes = $("axes");
+  axes.innerHTML = "";
+  gp.axes.forEach((_, i) => {
+    const row = document.createElement("div");
+    row.className = "axis";
+    const name = document.createElement("span");
+    name.textContent = "Axis " + i;
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const fill = document.createElement("i");
+    fill.id = "ax" + i;
+    bar.appendChild(fill);
+    const val = document.createElement("span");
+    val.id = "axv" + i;
+    val.style.textAlign = "right";
+    row.append(name, bar, val);
+    axes.appendChild(row);
+  });
+}
+
+function renderLive(gp) {
+  gp.buttons.forEach((b, i) => {
+    const el = $("btn" + i);
+    if (el) el.classList.toggle("on", b.pressed || b.value > 0.5);
+  });
+  gp.axes.forEach((v, i) => {
+    const fill = $("ax" + i);
+    if (!fill) return;
+    const pct = Math.max(-1, Math.min(1, v)) * 50;
+    fill.style.left = pct < 0 ? (50 + pct) + "%" : "50%";
+    fill.style.width = Math.abs(pct) + "%";
+    $("axv" + i).textContent = v.toFixed(2);
+  });
+}
+
+function renderMapTable() {
+  const body = $("mapBody");
+  body.innerHTML = "";
+  ACTIONS.forEach((name, i) => {
+    const tr = document.createElement("tr");
+    if (wiz && wiz.i === i) tr.className = "cur";
+    const tdA = document.createElement("td");
+    tdA.textContent = name;
+    const tdI = document.createElement("td");
+    tdI.textContent = labelOf(profile.map[name]);
+    const tdO = document.createElement("td");
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.placeholder = name;
+    inp.value = profile.out[name] || "";
+    inp.addEventListener("input", () => {
+      profile.out[name] = inp.value;
+      saveProfile();
+    });
+    tdO.appendChild(inp);
+    tr.append(tdA, tdI, tdO);
+    body.appendChild(tr);
+  });
+}
+
+function assignKey(action, key) {
+  // lepaskan key dari aksi lain agar satu input hanya punya satu aksi
+  for (const a of Object.keys(profile.map)) {
+    if (profile.map[a] === key) delete profile.map[a];
+  }
+  profile.map[action] = key;
+  saveProfile();
+}
+
+function startWizard() {
+  const pads = [...navigator.getGamepads()].filter(Boolean);
+  const gp = pads.find(p => p.index === selIdx);
+  if (!gp) { $("wizText").textContent = "Controller belum terdeteksi. Tekan tombol di controller dulu."; return; }
+  wiz = { i: 0, base: inputsOf(gp) };
+  $("skipBtn").disabled = false;
+  $("wizText").textContent = "Tekan: " + ACTIONS[0];
+  renderMapTable();
+}
+
+function advanceWizard(skip) {
+  wiz.i++;
+  if (wiz.i >= ACTIONS.length) {
+    wiz = null;
+    $("skipBtn").disabled = true;
+    $("wizText").textContent = "Mapping selesai dan tersimpan otomatis.";
+  } else {
+    $("wizText").textContent = (skip ? "Dilewati. " : "") + "Tekan: " + ACTIONS[wiz.i];
+  }
+  renderMapTable();
+}
+
+$("startBtn").addEventListener("click", startWizard);
+$("skipBtn").addEventListener("click", () => { if (wiz) advanceWizard(true); });
+$("resetBtn").addEventListener("click", () => {
+  profile.map = {};
+  profile.out = {};
+  saveProfile();
+  wiz = null;
+  $("skipBtn").disabled = true;
+  $("wizText").textContent = "Mapping direset.";
+  renderMapTable();
+  addLog("Mapping direset");
+});
+$("padSel").addEventListener("change", e => {
+  selIdx = Number(e.target.value);
+  lastPadKey = "";
+  wiz = null;
+  $("skipBtn").disabled = true;
+  renderMapTable();
+});
+
+$("exportBtn").addEventListener("click", () => {
+  $("json").value = JSON.stringify(profile, null, 2);
+  $("profStatus").textContent = "Profil diekspor ke kotak teks. Salin lalu simpan di tempat aman.";
+});
+
+$("importBtn").addEventListener("click", () => {
+  try {
+    const data = JSON.parse($("json").value);
+    if (!data || typeof data.map !== "object" || typeof data.out !== "object") throw new Error("format");
+    profile = { padId: profile.padId, map: data.map, out: data.out };
+    saveProfile();
+    renderMapTable();
+    $("profStatus").textContent = "Profil berhasil diimpor.";
+  } catch (e) {
+    $("profStatus").textContent = "JSON tidak valid. Pastikan formatnya sesuai hasil ekspor.";
+  }
+});
+
+function frame() {
+  const pads = [...navigator.getGamepads()].filter(Boolean);
+  setPadList(pads);
+  const gp = pads.find(p => p.index === selIdx);
+
+  if (!gp) {
+    $("padInfo").textContent = "Belum ada controller terdeteksi. Pasangkan controller lewat Bluetooth, lalu tekan sembarang tombol.";
+    $("btns").innerHTML = "";
+    $("axes").innerHTML = "";
+    lastPadKey = "";
+    prevActive = new Set();
+    requestAnimationFrame(frame);
+    return;
+  }
+
+  const pid = padKey(gp);
+  if (profile.padId !== pid) {
+    profile = loadProfile(pid);
+    renderMapTable();
+  }
+  $("padInfo").textContent = "Terhubung: " + gp.id + " · " + gp.buttons.length + " tombol, " + gp.axes.length + " axis · mapping: " + pid;
+
+  buildLiveDom(gp);
+  renderLive(gp);
+
+  const active = inputsOf(gp);
+  const newly = [...active].filter(k => !prevActive.has(k));
+
+  if (wiz) {
+    const fresh = [...active].filter(k => !wiz.base.has(k));
+    if (fresh.length) {
+      assignKey(ACTIONS[wiz.i], fresh[0]);
+      addLog("Mapping: " + ACTIONS[wiz.i] + " → " + labelOf(fresh[0]));
+      wiz.base = new Set(active);
+      advanceWizard(false);
+    }
+  } else {
+    const rows = document.querySelectorAll("#mapBody tr");
+    rows.forEach(r => r.classList.remove("hit"));
+    ACTIONS.forEach((name, i) => {
+      const key = profile.map[name];
+      if (key && active.has(key)) {
+        if (rows[i]) rows[i].classList.add("hit");
+      }
+    });
+    newly.forEach(k => {
+      const name = Object.keys(profile.map).find(a => profile.map[a] === k);
+      if (name) {
+        const out = profile.out[name] ? " → " + profile.out[name] : "";
+        addLog(name + " ditekan" + out);
+      }
+    });
+  }
+
+  prevActive = active;
+  requestAnimationFrame(frame);
+}
+
+window.addEventListener("gamepadconnected", e => addLog("Controller terhubung: " + e.gamepad.id));
+window.addEventListener("gamepaddisconnected", e => addLog("Controller terputus: " + e.gamepad.id));
+
+profile = { padId: "", map: {}, out: {} };
+renderMapTable();
+requestAnimationFrame(frame);
+</script>
+<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(()=>{});}</script>
+</body>
+</html>
